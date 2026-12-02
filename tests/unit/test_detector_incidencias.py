@@ -536,3 +536,62 @@ def test_dias_futuros_no_transcurridos_no_marcan_injustificado_y_resumen_hasta_h
     )
     assert kpis.faltas_injustificadas == 1  # Solo la jornada transcurrida
     assert kpis.faltas_justificadas == 1  # La justificada del 13
+
+
+def test_kpis_mensuales_acumulado_horas_retraso_y_horas_extras() -> None:
+    """Verifica acumulación exacta sin deriva de redondeo de horas de retraso (desde 8:10) y horas extras (tras 17:00)."""
+    # Día 1: Retardo 10 min (08:20) y salida 20:00 (3h extras) - PENDIENTE
+    j1 = consolidar_jornada_diaria(
+        empleado_id=1,
+        fecha=date(2026, 11, 2),
+        marcajes_crudos=[
+            MarcajeCrudo(en_no=1, fecha_hora=datetime(2026, 11, 2, 8, 20)),
+            MarcajeCrudo(en_no=1, fecha_hora=datetime(2026, 11, 2, 20, 0)),
+        ],
+    )
+    # Día 2: Retardo 10 min (08:20) y salida 17:30 (30m extras) - PENDIENTE
+    j2 = consolidar_jornada_diaria(
+        empleado_id=1,
+        fecha=date(2026, 11, 3),
+        marcajes_crudos=[
+            MarcajeCrudo(en_no=1, fecha_hora=datetime(2026, 11, 3, 8, 20)),
+            MarcajeCrudo(en_no=1, fecha_hora=datetime(2026, 11, 3, 17, 30)),
+        ],
+    )
+    # Día 3: Retardo 40 min (08:50) pero JUSTIFICADO -> NO suma al tiempo de retraso penalizable, pero sí suma 1h extra (18:00)
+    j3 = consolidar_jornada_diaria(
+        empleado_id=1,
+        fecha=date(2026, 11, 4),
+        marcajes_crudos=[
+            MarcajeCrudo(en_no=1, fecha_hora=datetime(2026, 11, 4, 8, 50)),
+            MarcajeCrudo(en_no=1, fecha_hora=datetime(2026, 11, 4, 18, 0)),
+        ],
+        justificacion=Justificacion(
+            empleado_id=1,
+            fecha=date(2026, 11, 4),
+            estado=EstadoAuditoria.JUSTIFICADO,
+            motivo="Permiso médico matutino",
+        ),
+    )
+    # Día 4: Retardo 10 min (08:20) y salida puntual 17:00 - PENDIENTE
+    # Acumulado de 3 retardos de 10 min exactos = 30 min exactos (0.50h, sin deriva por redondeo)
+    j4 = consolidar_jornada_diaria(
+        empleado_id=1,
+        fecha=date(2026, 11, 5),
+        marcajes_crudos=[
+            MarcajeCrudo(en_no=1, fecha_hora=datetime(2026, 11, 5, 8, 20)),
+            MarcajeCrudo(en_no=1, fecha_hora=datetime(2026, 11, 5, 17, 0)),
+        ],
+    )
+
+    assert j1.segundos_retraso == 600
+    assert j1.segundos_extras == 10800
+    assert j1.horas_extras == Decimal("3.00")
+
+    kpis = calcular_resumen_mensual(empleado_id=1, jornadas=[j1, j2, j3, j4])
+    assert kpis.retardos_penalizables == 3
+    assert kpis.retardos_justificados == 1
+    assert kpis.total_segundos_retraso == 1800  # 30 minutos exactos
+    assert kpis.total_horas_retraso == Decimal("0.50")
+    assert kpis.total_segundos_extras == 16200  # 3h + 0.5h + 1h = 4h30m
+    assert kpis.total_horas_extras == Decimal("4.50")

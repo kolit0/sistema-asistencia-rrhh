@@ -234,7 +234,7 @@ def _extraer_de_biff8_xls(path_archivo: Path) -> dict[int, dict[str, Any]]:
                         personal[en_no] = {
                             "nombre": nombre,
                             "cedula": str(en_no),
-                            "condicion": CondicionEmpleado.FIJO,
+                            "condicion": None,
                         }
         return personal
     except (struct.error, IndexError, ValueError, OSError):
@@ -358,13 +358,17 @@ def _extraer_catalogo_personal(path_archivo: Path) -> dict[int, dict[str, Any]]:
                                 else str(en_no)
                             )
                             condicion = (
-                                CondicionEmpleado.EVENTUAL
+                                (
+                                    CondicionEmpleado.EVENTUAL
+                                    if "eventual" in fil[idx_cond].lower()
+                                    else CondicionEmpleado.FIJO
+                                )
                                 if (
                                     idx_cond is not None
                                     and idx_cond < len(fil)
-                                    and "eventual" in fil[idx_cond].lower()
+                                    and fil[idx_cond].strip()
                                 )
-                                else CondicionEmpleado.FIJO
+                                else None
                             )
                             personal[en_no] = {
                                 "nombre": nombre,
@@ -405,7 +409,7 @@ def _extraer_catalogo_personal(path_archivo: Path) -> dict[int, dict[str, Any]]:
                         personal[en_no] = {
                             "nombre": nombre,
                             "cedula": str(en_no),
-                            "condicion": CondicionEmpleado.FIJO,
+                            "condicion": None,
                         }
                     continue
 
@@ -425,7 +429,7 @@ def _extraer_catalogo_personal(path_archivo: Path) -> dict[int, dict[str, Any]]:
                         personal[en_no] = {
                             "nombre": nombre,
                             "cedula": str(en_no),
-                            "condicion": CondicionEmpleado.FIJO,
+                            "condicion": None,
                         }
             if personal:
                 continue
@@ -451,7 +455,7 @@ def _extraer_catalogo_personal(path_archivo: Path) -> dict[int, dict[str, Any]]:
                     personal[en_no] = {
                         "nombre": nombre,
                         "cedula": str(en_no),
-                        "condicion": CondicionEmpleado.FIJO,
+                        "condicion": None,
                     }
                 elif len(nombre) > len(personal[en_no]["nombre"]):
                     personal[en_no]["nombre"] = nombre
@@ -491,21 +495,24 @@ def importar_archivo_info(
         emp = repo_empleados.obtener_por_enno(en_no)
         nombre_limpio = " ".join(datos["nombre"].split()).strip()
         cedula_val = datos.get("cedula") or str(en_no)
-        condicion_val = datos.get("condicion") or CondicionEmpleado.FIJO
+        condicion_archivo = datos.get("condicion")
 
         if emp is None:
             repo_empleados.obtener_o_crear(
                 en_no=en_no,
                 nombre_por_defecto=nombre_limpio,
                 cedula=cedula_val,
-                condicion=condicion_val,
+                condicion=condicion_archivo or CondicionEmpleado.FIJO,
             )
         else:
+            # Preservar siempre el estado activo/inactivo y condición laboral configurados por RRHH
             repo_empleados.actualizar(
                 empleado_id=emp.id,  # type: ignore[arg-type]
                 nombre_completo=nombre_limpio or emp.nombre_completo,
                 cedula=cedula_val or emp.cedula or str(en_no),
-                condicion=condicion_val,
+                condicion=condicion_archivo
+                if condicion_archivo is not None
+                else emp.condicion,
                 activo=emp.activo,
             )
         procesados += 1

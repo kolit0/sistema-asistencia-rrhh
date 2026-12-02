@@ -1,9 +1,12 @@
 """Pruebas unitarias para la calculadora de horas y regla de extremos (RF-3)."""
 
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 
-from src.core.calculadora import calcular_horas_jornada
+from src.core.calculadora import (
+    calcular_horas_jornada,
+    calcular_tiempo_retraso_y_extras,
+)
 from src.core.models import MarcajeCrudo, ParametrosJornada
 
 
@@ -96,3 +99,65 @@ def test_calculo_con_parametros_personalizados() -> None:
     _, _, brutas2, netas2 = calcular_horas_jornada([m1, m3], params)
     assert brutas2 == Decimal("6.50")
     assert netas2 == Decimal("6.00")
+
+
+def test_calculo_retraso_desde_8_10_y_horas_extras_despues_de_17_00() -> None:
+    """Verifica el cálculo exacto de retraso (desde 08:10) y horas extras (después de 17:00)."""
+    fecha_habil = date(2026, 11, 2)  # Lunes
+
+    # 1. Exactamente en límites (08:10:00 y 17:00:00) -> 0 retraso, 0 extras
+    seg_ret, hrs_ret, seg_ext, hrs_ext = calcular_tiempo_retraso_y_extras(
+        fecha=fecha_habil,
+        entrada=time(8, 10, 0),
+        salida=time(17, 0, 0),
+        total_marcajes=2,
+    )
+    assert seg_ret == 0
+    assert hrs_ret == Decimal("0.00")
+    assert seg_ext == 0
+    assert hrs_ext == Decimal("0.00")
+
+    # 2. Entrada 08:25 (15 min tarde desde 8:10) y Salida 20:00 (3h extras después de 17:00)
+    seg_ret, hrs_ret, seg_ext, hrs_ext = calcular_tiempo_retraso_y_extras(
+        fecha=fecha_habil,
+        entrada=time(8, 25, 0),
+        salida=time(20, 0, 0),
+        total_marcajes=2,
+    )
+    assert seg_ret == 900
+    assert hrs_ret == Decimal("0.25")
+    assert seg_ext == 10800
+    assert hrs_ext == Decimal("3.00")
+
+    # 3. Ingreso tardío en horario extra (18:00 a 20:00) -> solo 2h extras reales, no 3h
+    seg_ret, hrs_ret, seg_ext, hrs_ext = calcular_tiempo_retraso_y_extras(
+        fecha=fecha_habil,
+        entrada=time(18, 0, 0),
+        salida=time(20, 0, 0),
+        total_marcajes=2,
+    )
+    assert seg_ext == 7200
+    assert hrs_ext == Decimal("2.00")
+
+    # 4. Fin de semana / feriado no cuenta retraso, pero sí extras después de 17:00
+    seg_ret, hrs_ret, seg_ext, hrs_ext = calcular_tiempo_retraso_y_extras(
+        fecha=date(2026, 11, 7),  # Sábado
+        entrada=time(9, 0, 0),
+        salida=time(19, 30, 0),
+        total_marcajes=2,
+        es_dia_no_laborable=True,
+    )
+    assert seg_ret == 0
+    assert hrs_ret == Decimal("0.00")
+    assert seg_ext == 9000
+    assert hrs_ext == Decimal("2.50")
+
+    # 5. Marcaje huérfano (1 solo marcaje) -> 0 retraso, 0 extras
+    seg_ret, hrs_ret, seg_ext, hrs_ext = calcular_tiempo_retraso_y_extras(
+        fecha=fecha_habil,
+        entrada=time(8, 40, 0),
+        salida=None,
+        total_marcajes=1,
+    )
+    assert seg_ret == 0
+    assert seg_ext == 0

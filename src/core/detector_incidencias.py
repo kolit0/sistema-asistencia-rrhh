@@ -2,10 +2,13 @@
 
 from collections.abc import Collection
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from src.core.antirebote import filtrar_rebotes
-from src.core.calculadora import calcular_horas_jornada
+from src.core.calculadora import (
+    calcular_horas_jornada,
+    calcular_tiempo_retraso_y_extras,
+)
 from src.core.models import (
     EstadoAuditoria,
     JornadaDiaria,
@@ -162,16 +165,34 @@ def consolidar_jornada_diaria(
     )
 
     # 3. Detección y clasificación de anomalías
+    dias_feriados = set(feriados or [])
+    es_dia_no_laborable = fecha.weekday() in (5, 6) or fecha in dias_feriados
+
     incidencia = clasificar_incidencia_diaria(
         fecha=fecha,
         entrada=entrada,
         salida=salida,
         total_marcajes=len(marcajes_validos),
-        feriados=feriados,
+        feriados=dias_feriados,
         parametros=params,
         horas_netas=horas_netas,
         fecha_corte=fecha_corte,
         tiene_justificacion=justificacion is not None,
+    )
+
+    # 3.5 Cálculo exacto de retraso (desde límite entrada, ej. 08:10) y horas extras (tras salida, ej. 17:00)
+    (
+        segundos_retraso,
+        horas_retraso,
+        segundos_extras,
+        horas_extras,
+    ) = calcular_tiempo_retraso_y_extras(
+        fecha=fecha,
+        entrada=entrada,
+        salida=salida,
+        total_marcajes=len(marcajes_validos),
+        es_dia_no_laborable=es_dia_no_laborable,
+        parametros=params,
     )
 
     # 4. Estado de auditoría y justificaciones
@@ -209,7 +230,20 @@ def consolidar_jornada_diaria(
         estado_auditoria=estado_auditoria,
         motivo_justificacion=motivo_justificacion,
         marcajes_todos=todos_los_marcajes,
+        horas_retraso=horas_retraso,
+        horas_extras=horas_extras,
+        segundos_retraso=segundos_retraso,
+        segundos_extras=segundos_extras,
     )
+
+
+def _segundos_desde_jornada(segundos: int, horas: Decimal) -> int:
+    """Obtiene los segundos exactos priorizando el valor entero y respaldando con Decimal."""
+    if segundos > 0:
+        return segundos
+    if horas > Decimal("0.00"):
+        return int((horas * Decimal(3600)).to_integral_value(rounding=ROUND_HALF_UP))
+    return 0
 
 
 def calcular_resumen_mensual(
@@ -223,8 +257,10 @@ def calcular_resumen_mensual(
     - total_horas_trabajadas: suma de horas_netas reales.
     - dias_asistidos: +1 por cada jornada donde hubo asistencia efectiva (horas_netas > 0).
     - retardos_penalizables: jornadas con RETARDO o RETARDO+SALIDA cuyo estado sea PENDIENTE o INJUSTIFICADO.
-      (UN RETARDO JUSTIFICADO NO SUMA A RETARDOS PENALIZABLES).
+      (UN RETARDO JUSTIFICADO NO SUMA A RETARDOS PENALIZABLES NI A HORAS DE RETRASO).
     - retardos_justificados: jornadas con RETARDO o RETARDO+SALIDA con estado JUSTIFICADO.
+    - total_horas_retraso: suma exacta del tiempo de retraso (desde 08:10) de retardos no justificados.
+    - total_horas_extras: suma exacta del tiempo trabajado posterior a la hora oficial de salida (17:00).
     - faltas_injustificadas: jornadas con INASISTENCIA o MARCAJE_HUERFANO ocurridas hasta la fecha de corte (día actual) con estado PENDIENTE o INJUSTIFICADO.
     - faltas_justificadas: jornadas con INASISTENCIA o MARCAJE_HUERFANO con estado JUSTIFICADO (exoneradas).
     - salidas_anticipadas_penalizables: jornadas con SALIDA_ANTICIPADA o RETARDO+SALIDA con estado PENDIENTE o INJUSTIFICADO.
@@ -240,10 +276,13 @@ def calcular_resumen_mensual(
     faltas_just = 0
     dias_especial = 0
     total_incidencias = 0
+    total_seg_retraso = 0
+    total_seg_extras = 0
     corte = fecha_corte if fecha_corte is not None else date.today()
 
     for j in jornadas:
         total_horas += j.horas_netas
+        total_seg_extras += _segundos_desde_jornada(j.segundos_extras, j.horas_extras)
 
         if j.horas_netas > Decimal("0.00"):
             dias_asistidos += 1
@@ -273,6 +312,9 @@ def calcular_resumen_mensual(
                 retardos_just += 1
             else:
                 retardos_pen += 1
+                total_seg_retraso += _segundos_desde_jornada(
+                    j.segundos_retraso, j.horas_retraso
+                )
 
             if j.incidencia_detectada == TipoIncidencia.RETARDO_Y_SALIDA:
                 if j.estado_auditoria == EstadoAuditoria.JUSTIFICADO:
@@ -287,6 +329,13 @@ def calcular_resumen_mensual(
             else:
                 salidas_pen += 1
 
+    total_horas_retraso = (Decimal(total_seg_retraso) / Decimal(3600)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    total_horas_extras = (Decimal(total_seg_extras) / Decimal(3600)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+
     return ResumenMensualEmpleado(
         empleado_id=empleado_id,
         total_horas_trabajadas=total_horas,
@@ -299,4 +348,8 @@ def calcular_resumen_mensual(
         faltas_justificadas=faltas_just,
         dias_jornada_especial=dias_especial,
         total_incidencias=total_incidencias,
+        total_horas_retraso=total_horas_retraso,
+        total_horas_extras=total_horas_extras,
+        total_segundos_retraso=total_seg_retraso,
+        total_segundos_extras=total_seg_extras,
     )

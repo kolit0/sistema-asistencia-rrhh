@@ -136,6 +136,10 @@ class JornadaDiaria:
     estado_auditoria: EstadoAuditoria | None = None
     motivo_justificacion: str | None = None
     marcajes_todos: list[time] = field(default_factory=list)
+    horas_retraso: Decimal = Decimal("0.00")
+    horas_extras: Decimal = Decimal("0.00")
+    segundos_retraso: int = 0
+    segundos_extras: int = 0
 
 
 @dataclass(frozen=True)
@@ -153,6 +157,10 @@ class ResumenMensualEmpleado:
     faltas_justificadas: int = 0
     dias_jornada_especial: int = 0
     total_incidencias: int = 0
+    total_horas_retraso: Decimal = Decimal("0.00")
+    total_horas_extras: Decimal = Decimal("0.00")
+    total_segundos_retraso: int = 0
+    total_segundos_extras: int = 0
 
     @property
     def total_retardos(self) -> int:

@@ -223,8 +223,9 @@ class VentanaPrincipal(QMainWindow):
         for d in range(dias_del_mes):
             header.resizeSection(3 + d, 44)  # Días
 
-        for r in range(5):
-            header.resizeSection(3 + dias_del_mes + r, 80)  # Resumen
+        anchos_resumen = [88, 92, 72, 82, 82, 130, 126]
+        for r, ancho in enumerate(anchos_resumen):
+            header.resizeSection(3 + dias_del_mes + r, ancho)  # Resumen
 
     def on_tabla_clic(self, index: QModelIndex) -> None:
         """Al hacer clic en una celda, actualiza el panel inferior de detalle."""

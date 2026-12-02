@@ -117,3 +117,55 @@ def test_importar_archivo_10mon_xls_formato_multiseccion(
     emp_eulisma = repo_emp.obtener_por_enno(30987970)
     assert emp_eulisma is not None
     assert emp_eulisma.nombre_completo == "EULISMA"
+
+
+def test_importar_agl_e_info_no_reactivan_empleados_inactivos(
+    db_memoria: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """Verifica que cargar AGL_001.TXT e INFO.XLS jamás reactive a empleados marcados como Inactivos."""
+    from src.core.models import CondicionEmpleado
+
+    repo_emp = RepositorioEmpleados(db_memoria)
+    emp = repo_emp.obtener_o_crear(
+        en_no=101,
+        nombre_por_defecto="CARLOS RETIRO",
+        condicion=CondicionEmpleado.EVENTUAL,
+    )
+    repo_emp.actualizar(
+        empleado_id=emp.id,  # type: ignore[arg-type]
+        nombre_completo=emp.nombre_completo,
+        cedula=emp.cedula,
+        condicion=CondicionEmpleado.EVENTUAL,
+        activo=False,
+    )
+
+    # 1. Importar AGL_001.TXT que trae marcajes del empleado 101
+    archivo_agl = tmp_path / "AGL_INACTIVO.TXT"
+    archivo_agl.write_text(
+        "No\tTMNo\tEnNo\tName\tGMNo\tType\tAction\tDateTime\n"
+        "1\t1\t101\tCarlos Retiro\t1\t37\t14\t2026/11/02 08:00:00\n"
+        "2\t1\t101\tCarlos Retiro\t1\t37\t14\t2026/11/02 17:00:00\n",
+        encoding="utf-8",
+    )
+    total_leidos, nuevos, creados = importar_archivo_agl(archivo_agl, db_memoria)
+    assert total_leidos == 2
+    assert nuevos == 2
+    assert creados == 0
+
+    emp_post_agl = repo_emp.obtener_por_enno(101)
+    assert emp_post_agl is not None
+    assert emp_post_agl.activo is False
+    assert emp_post_agl.condicion == CondicionEmpleado.EVENTUAL
+
+    # 2. Importar INFO sin columna Condicion tampoco reactiva ni pisa su condición Eventual
+    archivo_info = tmp_path / "INFO_SIN_COND.CSV"
+    archivo_info.write_text(
+        "EnNo,Name\n101,CARLOS RETIRO ACTUALIZADO\n", encoding="utf-8"
+    )
+    importar_archivo_info(archivo_info, db_memoria)
+
+    emp_post_info = repo_emp.obtener_por_enno(101)
+    assert emp_post_info is not None
+    assert emp_post_info.activo is False
+    assert emp_post_info.condicion == CondicionEmpleado.EVENTUAL
+    assert emp_post_info.nombre_completo == "CARLOS RETIRO ACTUALIZADO"

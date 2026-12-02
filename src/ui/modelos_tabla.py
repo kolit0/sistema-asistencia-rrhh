@@ -1,6 +1,6 @@
 """Modelos y DTOs para la visualización de la Matriz Mensual en PySide6 (RF-11)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -27,6 +27,7 @@ from src.ui.estilos import (
     COLOR_PENDIENTE_TEXTO,
     COLOR_REGULAR_FONDO,
     COLOR_REGULAR_TEXTO,
+    COLOR_TEXTO_MUTED,
 )
 
 
@@ -55,6 +56,21 @@ def formatear_horas_a_tiempo(horas: Decimal | float | None) -> str:
     hrs = total_minutos // 60
     mins = total_minutos % 60
     return f"{hrs:02d}:{mins:02d}"
+
+
+def formatear_segundos_a_tiempo(segundos: int) -> str:
+    """Convierte segundos acumulados a formato de tiempo HH:MM sin error de redondeo."""
+    total_minutos = round(max(0, segundos) / 60)
+    hrs = total_minutos // 60
+    mins = total_minutos % 60
+    return f"{hrs:02d}:{mins:02d}"
+
+
+def _formatear_tiempo_acumulado(segundos: int, horas: Decimal) -> str:
+    """Formatea un acumulado de tiempo priorizando segundos exactos y respaldando con Decimal."""
+    if segundos > 0:
+        return formatear_segundos_a_tiempo(segundos)
+    return formatear_horas_a_tiempo(horas)
 
 
 def crear_celda_dto(empleado: Empleado, jornada: JornadaDiaria) -> CeldaDiaDTO:
@@ -122,6 +138,16 @@ def crear_celda_dto(empleado: Empleado, jornada: JornadaDiaria) -> CeldaDiaDTO:
             f"Entrada: {entrada_str} | Salida: {salida_str}\n"
             f"Incidencia: {jornada.incidencia_detectada.value} [{estado_str}]"
         )
+        if jornada.segundos_retraso > 0 or jornada.horas_retraso > Decimal("0.00"):
+            retraso_str = _formatear_tiempo_acumulado(
+                jornada.segundos_retraso, jornada.horas_retraso
+            )
+            tooltip += f"\nRetraso (desde límite): {retraso_str}"
+        if jornada.segundos_extras > 0 or jornada.horas_extras > Decimal("0.00"):
+            extras_str = _formatear_tiempo_acumulado(
+                jornada.segundos_extras, jornada.horas_extras
+            )
+            tooltip += f"\nHoras Extras (post salida): {extras_str}"
         if jornada.motivo_justificacion:
             tooltip += f"\nMotivo: {jornada.motivo_justificacion}"
 
@@ -181,6 +207,8 @@ class MatrizMensualTableModel(QAbstractTableModel):
             "Retardos",
             "Faltas Just.",
             "Faltas Inj.",
+            "Total Horas Retraso",
+            "Total Horas Extras",
         ]
         self._todos_encabezados = (
             self.encabezados_base + self.encabezados_dias + self.encabezados_resumen
@@ -255,10 +283,67 @@ class MatrizMensualTableModel(QAbstractTableModel):
                 return fila.resumen.faltas_justificadas
             if idx_resumen == 4:
                 return fila.resumen.faltas_injustificadas
+            if idx_resumen == 5:
+                return _formatear_tiempo_acumulado(
+                    fila.resumen.total_segundos_retraso,
+                    fila.resumen.total_horas_retraso,
+                )
+            if idx_resumen == 6:
+                return _formatear_tiempo_acumulado(
+                    fila.resumen.total_segundos_extras,
+                    fila.resumen.total_horas_extras,
+                )
+        elif role == Qt.ItemDataRole.BackgroundRole:
+            if idx_resumen == 5 and (
+                fila.resumen.total_segundos_retraso > 0
+                or fila.resumen.total_horas_retraso > Decimal("0.00")
+            ):
+                return QColor(COLOR_INJUSTIFICADO_FONDO)
+            if idx_resumen == 6 and (
+                fila.resumen.total_segundos_extras > 0
+                or fila.resumen.total_horas_extras > Decimal("0.00")
+            ):
+                return QColor(COLOR_REGULAR_FONDO)
+        elif role == Qt.ItemDataRole.ForegroundRole:
+            if idx_resumen == 5:
+                tiene_retraso = (
+                    fila.resumen.total_segundos_retraso > 0
+                    or fila.resumen.total_horas_retraso > Decimal("0.00")
+                )
+                return QColor(
+                    COLOR_INJUSTIFICADO_TEXTO if tiene_retraso else COLOR_TEXTO_MUTED
+                )
+            if idx_resumen == 6:
+                tiene_extras = (
+                    fila.resumen.total_segundos_extras > 0
+                    or fila.resumen.total_horas_extras > Decimal("0.00")
+                )
+                return QColor(
+                    COLOR_REGULAR_TEXTO if tiene_extras else COLOR_TEXTO_MUTED
+                )
+        elif role == Qt.ItemDataRole.ToolTipRole:
+            if idx_resumen == 5:
+                txt = _formatear_tiempo_acumulado(
+                    fila.resumen.total_segundos_retraso,
+                    fila.resumen.total_horas_retraso,
+                )
+                return (
+                    f"Tiempo total de retraso acumulado (a partir del límite de entrada): "
+                    f"{txt} ({float(fila.resumen.total_horas_retraso):.2f}h)"
+                )
+            if idx_resumen == 6:
+                txt = _formatear_tiempo_acumulado(
+                    fila.resumen.total_segundos_extras,
+                    fila.resumen.total_horas_extras,
+                )
+                return (
+                    f"Tiempo total de horas extras acumuladas (después de hora de salida): "
+                    f"{txt} ({float(fila.resumen.total_horas_extras):.2f}h)"
+                )
         elif role == Qt.ItemDataRole.TextAlignmentRole:
             return (
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-                if idx_resumen == 0
+                if idx_resumen in (0, 5, 6)
                 else Qt.AlignmentFlag.AlignCenter
             )
 
@@ -303,18 +388,11 @@ class MatrizMensualTableModel(QAbstractTableModel):
         if not celda_actual:
             return
 
-        # Reconstruir la JornadaDiaria inmutable con el nuevo estado y motivo
-        nueva_jornada = JornadaDiaria(
-            empleado_id=celda_actual.jornada.empleado_id,
-            fecha=celda_actual.jornada.fecha,
-            entrada=celda_actual.jornada.entrada,
-            salida=celda_actual.jornada.salida,
-            horas_brutas=celda_actual.jornada.horas_brutas,
-            horas_netas=celda_actual.jornada.horas_netas,
-            incidencia_detectada=celda_actual.jornada.incidencia_detectada,
+        # Reconstruir la JornadaDiaria inmutable preservando retrasos y horas extras
+        nueva_jornada = replace(
+            celda_actual.jornada,
             estado_auditoria=estado,
             motivo_justificacion=motivo,
-            marcajes_todos=celda_actual.jornada.marcajes_todos,
         )
 
         nueva_celda = crear_celda_dto(fila.empleado, nueva_jornada)

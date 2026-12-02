@@ -1,6 +1,6 @@
-"""Módulo de cálculo de horas de jornada según la Regla de Extremos y Almuerzo (RF-3)."""
+"""Módulo de cálculo de horas de jornada, retrasos y horas extras (RF-3)."""
 
-from datetime import time
+from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from src.core.models import MarcajeCrudo, ParametrosJornada
@@ -55,3 +55,64 @@ def calcular_horas_jornada(
         horas_netas = horas_brutas
 
     return entrada, salida, horas_brutas, horas_netas
+
+
+def calcular_tiempo_retraso_y_extras(
+    fecha: date,
+    entrada: time | None,
+    salida: time | None,
+    total_marcajes: int,
+    es_dia_no_laborable: bool = False,
+    parametros: ParametrosJornada | None = None,
+) -> tuple[int, Decimal, int, Decimal]:
+    """Calcula el tiempo exacto de retraso y de horas extras para una jornada.
+
+    Reglas de negocio:
+    - Requiere jornada cerrada con entrada y salida (>= 2 marcajes válidos).
+    - Retraso: Solo aplica en días laborables (lunes a viernes no feriados).
+      Empieza a contar a partir del límite oficial de entrada
+      (hora_entrada + tolerancia_entrada_min, por defecto 08:10:00).
+    - Horas Extras: Empieza a contar exactamente después de la hora oficial de salida
+      (por defecto 17:00:00 / 5:00 PM). Se acota con max(entrada, hora_oficial_salida)
+      para reflejar exclusivamente el tiempo trabajado posterior a la salida oficial.
+
+    Retorna: (segundos_retraso, horas_retraso, segundos_extras, horas_extras)
+    """
+    params = parametros or ParametrosJornada()
+
+    if total_marcajes < 2 or entrada is None or salida is None:
+        return 0, Decimal("0.00"), 0, Decimal("0.00")
+
+    dt_entrada = datetime.combine(fecha, entrada)
+    dt_salida = datetime.combine(fecha, salida)
+
+    # 1. Retraso a partir del límite de entrada (ej. 08:10:00) en días laborables
+    segundos_retraso = 0
+    if not es_dia_no_laborable:
+        dt_limite_entrada = datetime.combine(fecha, params.hora_entrada) + timedelta(
+            minutes=params.tolerancia_entrada_min
+        )
+        if dt_entrada > dt_limite_entrada:
+            segundos_retraso = int((dt_entrada - dt_limite_entrada).total_seconds())
+
+    # 2. Horas extras exactamente después de la hora oficial de salida (ej. 17:00:00)
+    segundos_extras = 0
+    hora_oficial_salida = (
+        params.hora_salida_viernes
+        if fecha.weekday() == 4
+        else params.hora_salida_lunes_jueves
+    )
+    dt_inicio_extras = datetime.combine(fecha, hora_oficial_salida)
+    if dt_salida > dt_inicio_extras:
+        dt_base_extras = max(dt_entrada, dt_inicio_extras)
+        if dt_salida > dt_base_extras:
+            segundos_extras = int((dt_salida - dt_base_extras).total_seconds())
+
+    horas_retraso = (Decimal(segundos_retraso) / Decimal(3600)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    horas_extras = (Decimal(segundos_extras) / Decimal(3600)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+
+    return segundos_retraso, horas_retraso, segundos_extras, horas_extras

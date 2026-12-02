@@ -22,6 +22,10 @@ COLOR_AZUL_CORPORATIVO = "FF1E3A8A"
 COLOR_AZUL_RESUMEN = "FF2563EB"
 COLOR_TEXTO_BLANCO = "FFFFFFFF"
 COLOR_BORDE_GRIS = "FFE2E8F0"
+COLOR_RETRASO_FONDO = "FFFEF2F2"
+COLOR_RETRASO_TEXTO = "FF991B1B"
+COLOR_EXTRAS_FONDO = "FFECFDF5"
+COLOR_EXTRAS_TEXTO = "FF065F46"
 
 
 def sanitizar_motivo_excel(motivo: str | None) -> str:
@@ -72,6 +76,20 @@ def generar_libro_excel(
         end_color=COLOR_AZUL_RESUMEN,
         fill_type="solid",
     )
+    fill_retraso = PatternFill(
+        start_color=COLOR_RETRASO_FONDO,
+        end_color=COLOR_RETRASO_FONDO,
+        fill_type="solid",
+    )
+    fill_extras = PatternFill(
+        start_color=COLOR_EXTRAS_FONDO,
+        end_color=COLOR_EXTRAS_FONDO,
+        fill_type="solid",
+    )
+    fuente_retraso = Font(
+        name="Segoe UI", size=10, bold=True, color=COLOR_RETRASO_TEXTO
+    )
+    fuente_extras = Font(name="Segoe UI", size=10, bold=True, color=COLOR_EXTRAS_TEXTO)
 
     borde_fino = Side(border_style="thin", color=COLOR_BORDE_GRIS)
     borde_celda = Border(
@@ -103,6 +121,8 @@ def generar_libro_excel(
         "Retardos",
         "Faltas Justificadas",
         "Faltas Injustificadas",
+        "Total Horas Retraso",
+        "Total Horas Extras",
     ]
     todos_encabezados_matriz = encabezados_base + encabezados_dias + encabezados_resumen
 
@@ -170,6 +190,8 @@ def generar_libro_excel(
                 resumen.retardos_penalizables,
                 resumen.faltas_justificadas,
                 resumen.faltas_injustificadas,
+                float(resumen.total_horas_retraso),
+                float(resumen.total_horas_extras),
             ]
         )
 
@@ -177,6 +199,8 @@ def generar_libro_excel(
         fila_idx = idx + 1
 
         # Aplicar bordes, fuentes y alineación a la fila de datos
+        col_retraso = col_inicio_resumen + 5
+        col_extras = col_inicio_resumen + 6
         for col_idx in range(1, len(todos_encabezados_matriz) + 1):
             c = ws_matriz.cell(row=fila_idx, column=col_idx)
             c.font = fuente_cuerpo
@@ -192,8 +216,26 @@ def generar_libro_excel(
                     c.number_format = "0.00"
             else:
                 c.alignment = alineacion_derecha
-                if col_idx == col_inicio_resumen:  # Total Horas
+                if col_idx in (
+                    col_inicio_resumen,
+                    col_retraso,
+                    col_extras,
+                ):  # Columnas de tiempo en horas
                     c.number_format = "0.00"
+                if (
+                    col_idx == col_retraso
+                    and isinstance(c.value, (int, float))
+                    and c.value > 0
+                ):
+                    c.fill = fill_retraso
+                    c.font = fuente_retraso
+                elif (
+                    col_idx == col_extras
+                    and isinstance(c.value, (int, float))
+                    and c.value > 0
+                ):
+                    c.fill = fill_extras
+                    c.font = fuente_extras
 
     # =========================================================================
     # HOJA 2: DETALLE DE INCIDENCIAS

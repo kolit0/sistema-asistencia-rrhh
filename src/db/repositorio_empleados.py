@@ -101,26 +101,51 @@ class RepositorioEmpleados:
         activo: bool,
     ) -> None:
         """Actualiza la información laboral de un empleado en la base de datos."""
-        if isinstance(condicion, CondicionEmpleado):
-            val_condicion = condicion.value
-        elif hasattr(condicion, "value"):
-            val_condicion = str(condicion.value)
-        else:
-            val_condicion = str(condicion)
+        self.actualizar_lote(
+            [(empleado_id, nombre_completo, cedula, condicion, activo)]
+        )
+
+    def actualizar_lote(
+        self,
+        cambios: list[tuple[int, str, str | None, CondicionEmpleado | str, bool]],
+    ) -> int:
+        """Actualiza múltiples empleados en una única transacción atómica."""
+        if not cambios:
+            return 0
+
+        registros: list[tuple[str, str | None, str, int, int]] = []
+        for empleado_id, nombre_completo, cedula, condicion, activo in cambios:
+            nombre_limpio = nombre_completo.strip()
+            if not nombre_limpio:
+                raise ValueError(
+                    "El nombre completo del empleado no puede estar vacío."
+                )
+
+            if isinstance(condicion, CondicionEmpleado):
+                val_condicion = condicion.value
+            elif hasattr(condicion, "value"):
+                val_condicion = str(condicion.value)
+            else:
+                val_condicion = str(condicion)
+
+            registros.append(
+                (
+                    nombre_limpio,
+                    cedula.strip() if cedula and cedula.strip() else None,
+                    val_condicion,
+                    1 if activo else 0,
+                    empleado_id,
+                )
+            )
 
         cursor = self.conn.cursor()
-        cursor.execute(
+        cursor.executemany(
             """
             UPDATE empleados
             SET nombre_completo = ?, cedula = ?, condicion = ?, activo = ?
             WHERE id = ?;
             """,
-            (
-                nombre_completo.strip(),
-                cedula.strip() if cedula and cedula.strip() else None,
-                val_condicion,
-                1 if activo else 0,
-                empleado_id,
-            ),
+            registros,
         )
         self.conn.commit()
+        return len(registros)

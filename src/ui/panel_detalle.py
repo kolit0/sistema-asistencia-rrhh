@@ -1,5 +1,7 @@
 """Panel inferior de detalle de jornada e incidencia seleccionada (RF-11)."""
 
+from decimal import Decimal
+
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QFormLayout,
@@ -12,7 +14,11 @@ from PySide6.QtWidgets import (
 )
 
 from src.core.models import EstadoAuditoria
-from src.ui.modelos_tabla import CeldaDiaDTO, formatear_horas_a_tiempo
+from src.ui.modelos_tabla import (
+    CeldaDiaDTO,
+    formatear_horas_a_tiempo,
+    formatear_segundos_a_tiempo,
+)
 
 
 class PanelDetalleJornada(QGroupBox):
@@ -108,9 +114,34 @@ class PanelDetalleJornada(QGroupBox):
             else "--:--"
         )
         netas_tiempo = formatear_horas_a_tiempo(celda.jornada.horas_netas)
-        self.lbl_horas.setText(
-            f"Entrada: {entrada_txt} | Salida: {salida_txt} | Netas: {netas_tiempo} ({float(celda.jornada.horas_netas):.2f}h)"
-        )
+        partes_horas = [
+            f"Entrada: {entrada_txt}",
+            f"Salida: {salida_txt}",
+            f"Netas: {netas_tiempo} ({float(celda.jornada.horas_netas):.2f}h)",
+        ]
+        if celda.jornada.segundos_retraso > 0 or celda.jornada.horas_retraso > Decimal(
+            "0.00"
+        ):
+            ret_txt = (
+                formatear_segundos_a_tiempo(celda.jornada.segundos_retraso)
+                if celda.jornada.segundos_retraso > 0
+                else formatear_horas_a_tiempo(celda.jornada.horas_retraso)
+            )
+            partes_horas.append(
+                f"<span style='color: #991B1B; font-weight: bold;'>Retraso: {ret_txt}</span>"
+            )
+        if celda.jornada.segundos_extras > 0 or celda.jornada.horas_extras > Decimal(
+            "0.00"
+        ):
+            ext_txt = (
+                formatear_segundos_a_tiempo(celda.jornada.segundos_extras)
+                if celda.jornada.segundos_extras > 0
+                else formatear_horas_a_tiempo(celda.jornada.horas_extras)
+            )
+            partes_horas.append(
+                f"<span style='color: #065F46; font-weight: bold;'>Extras: {ext_txt}</span>"
+            )
+        self.lbl_horas.setText(" | ".join(partes_horas))
 
         self.lbl_incidencia.setText(
             f"<b>{celda.jornada.incidencia_detectada.value}</b>"

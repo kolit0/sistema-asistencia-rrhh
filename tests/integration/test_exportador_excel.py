@@ -78,16 +78,22 @@ def test_generar_libro_excel_dos_hojas_y_columnas(tmp_path: Path) -> None:
             incidencia_detectada=TipoIncidencia.RETARDO,
             estado_auditoria=EstadoAuditoria.JUSTIFICADO,
             motivo_justificacion="Consulta en IVSS avalada",
+            horas_retraso=Decimal("0.25"),
+            segundos_retraso=900,
         ),
         JornadaDiaria(
             empleado_id=1,
             fecha=date(2026, 10, 5),
             entrada=time(8, 30),
-            salida=time(17, 0),
-            horas_brutas=Decimal("8.50"),
+            salida=time(20, 0),
+            horas_brutas=Decimal("11.50"),
             horas_netas=Decimal("7.50"),
             incidencia_detectada=TipoIncidencia.RETARDO,
             estado_auditoria=EstadoAuditoria.PENDIENTE,
+            horas_retraso=Decimal("0.33"),
+            segundos_retraso=1200,
+            horas_extras=Decimal("3.00"),
+            segundos_extras=10800,
         ),
     ]
 
@@ -184,6 +190,8 @@ def test_generar_libro_excel_dos_hojas_y_columnas(tmp_path: Path) -> None:
         "Retardos",
         "Faltas Justificadas",
         "Faltas Injustificadas",
+        "Total Horas Retraso",
+        "Total Horas Extras",
     ]
     assert encabezados_matriz[34:] == resumen_esperado
 
@@ -197,12 +205,15 @@ def test_generar_libro_excel_dos_hojas_y_columnas(tmp_path: Path) -> None:
     assert fila_carlos[7] == 7.5  # Día 5
 
     # Totales de Carlos Pérez:
-    # Retardo del Día 2 JUSTIFICADO -> NO suma a penalizables. Retardo Día 5 PENDIENTE -> suma 1.
+    # Retardo del Día 2 JUSTIFICADO -> NO suma a penalizables ni a horas retraso.
+    # Retardo Día 5 PENDIENTE -> suma 1 retardo, 0.33h retraso y 3.00h extras.
     assert fila_carlos[34] == 23.08  # Total Horas
     assert fila_carlos[35] == 3  # Días Asistidos
     assert fila_carlos[36] == 1  # Retardos Penalizables
     assert fila_carlos[37] == 0  # Faltas Justificadas
     assert fila_carlos[38] == 0  # Faltas Injustificadas
+    assert fila_carlos[39] == 0.33  # Total Horas Retraso
+    assert fila_carlos[40] == 3.0  # Total Horas Extras
 
     # Validar fila de María Rodríguez (Fila 3)
     fila_maria = [cell.value for cell in ws_matriz[3]]
@@ -214,6 +225,8 @@ def test_generar_libro_excel_dos_hojas_y_columnas(tmp_path: Path) -> None:
     assert fila_maria[36] == 0  # Retardos Penalizables
     assert fila_maria[37] == 1  # Faltas Justificadas (Día 1)
     assert fila_maria[38] == 2  # Faltas Injustificadas (Día 2 + Día 5)
+    assert fila_maria[39] == 0.0  # Total Horas Retraso
+    assert fila_maria[40] == 0.0  # Total Horas Extras
 
     # 6. Validar Hoja 2 ("Detalle de Incidencias")
     ws_detalle = wb["Detalle de Incidencias"]

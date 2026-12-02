@@ -163,6 +163,10 @@ def test_matriz_mensual_table_model(app_qt: QApplication) -> None:
         total_horas_trabajadas=Decimal("15.50"),
         dias_asistidos=2,
         retardos_penalizables=1,
+        total_horas_retraso=Decimal("0.33"),
+        total_segundos_retraso=1200,
+        total_horas_extras=Decimal("3.00"),
+        total_segundos_extras=10800,
     )
 
     fila_dto = FilaEmpleadoDTO(
@@ -173,9 +177,9 @@ def test_matriz_mensual_table_model(app_qt: QApplication) -> None:
 
     model = MatrizMensualTableModel(dias_del_mes=31, filas=[fila_dto])
 
-    # 1 fila, 3 cols fijas + 31 días + 5 cols resumen = 39 columnas
+    # 1 fila, 3 cols fijas + 31 días + 7 cols resumen = 41 columnas
     assert model.rowCount() == 1
-    assert model.columnCount() == 39
+    assert model.columnCount() == 41
 
     # Headers
     assert (
@@ -205,6 +209,14 @@ def test_matriz_mensual_table_model(app_qt: QApplication) -> None:
     assert (
         model.headerData(36, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole)
         == "Retardos"
+    )
+    assert (
+        model.headerData(39, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole)
+        == "Total Horas Retraso"
+    )
+    assert (
+        model.headerData(40, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole)
+        == "Total Horas Extras"
     )
 
     # Datos en fila
@@ -239,6 +251,16 @@ def test_matriz_mensual_table_model(app_qt: QApplication) -> None:
     assert model.data(model.index(0, 36), Qt.ItemDataRole.DisplayRole) == 1
     assert model.data(model.index(0, 37), Qt.ItemDataRole.DisplayRole) == 0
     assert model.data(model.index(0, 38), Qt.ItemDataRole.DisplayRole) == 0
+    assert model.data(model.index(0, 39), Qt.ItemDataRole.DisplayRole) == "00:20"
+    assert model.data(model.index(0, 40), Qt.ItemDataRole.DisplayRole) == "03:00"
+    assert isinstance(
+        model.data(model.index(0, 39), Qt.ItemDataRole.BackgroundRole), QColor
+    )
+    assert isinstance(
+        model.data(model.index(0, 40), Qt.ItemDataRole.BackgroundRole), QColor
+    )
+    assert "00:20" in model.data(model.index(0, 39), Qt.ItemDataRole.ToolTipRole)
+    assert "03:00" in model.data(model.index(0, 40), Qt.ItemDataRole.ToolTipRole)
 
     # Alineaciones
     assert model.data(model.index(0, 3), Qt.ItemDataRole.TextAlignmentRole) is not None
@@ -728,3 +750,147 @@ def test_flujo_prejustificacion_quincenal_y_adaptacion(
         celda_adaptada.jornada.motivo_justificacion == "Reposo médico avalado por IVSS"
     )
     assert celda_adaptada.color_fondo == "#EFF6FF"
+
+
+def test_ui_columnas_horas_retraso_y_horas_extras_end_to_end(
+    app_qt: QApplication, db_memoria
+) -> None:
+    """Verifica el flujo completo en UI para Total Horas Retraso (desde 8:10) y Total Horas Extras (tras 17:00)."""
+    from src.db.repositorio_empleados import RepositorioEmpleados
+    from src.db.repositorio_marcajes import RepositorioMarcajes
+
+    repo_emp = RepositorioEmpleados(db_memoria)
+    repo_emp.obtener_o_crear(en_no=201, nombre_por_defecto="ELENA VARGAS")
+
+    repo_mar = RepositorioMarcajes(db_memoria)
+    repo_mar.insertar_masivo(
+        [
+            # Lunes 2 nov: entra 08:25 (15m retraso desde 8:10) y sale 20:00 (3h extras tras 17:00)
+            (201, "2026-11-02 08:25:00", 1),
+            (201, "2026-11-02 20:00:00", 1),
+        ]
+    )
+
+    ventana = VentanaPrincipal(conexion=db_memoria)
+    ventana.spin_anio.setValue(2026)
+    ventana.combo_mes.setCurrentIndex(10)  # Noviembre (30 días)
+    ventana.recargar_datos_periodo()
+
+    model = ventana.modelo_tabla
+    assert model is not None
+    # Columnas resumen en Noviembre (30 días): inicio en col 33
+    # 33=Total Horas, 34=Días Asistidos, 35=Retardos, 36=Faltas Just, 37=Faltas Inj, 38=Total Horas Retraso, 39=Total Horas Extras
+    col_retraso = model.col_inicio_resumen + 5
+    col_extras = model.col_inicio_resumen + 6
+
+    assert (
+        model.data(model.index(0, col_retraso), Qt.ItemDataRole.DisplayRole) == "00:15"
+    )
+    assert (
+        model.data(model.index(0, col_extras), Qt.ItemDataRole.DisplayRole) == "03:00"
+    )
+
+    # Clic en el día 2 (col 4) actualiza el panel de detalle con Retraso y Extras
+    ventana.on_tabla_clic(model.index(0, 4))
+    assert "Retraso: 00:15" in ventana.panel_detalle.lbl_horas.text()
+    assert "Extras: 03:00" in ventana.panel_detalle.lbl_horas.text()
+
+    # Al justificar el retardo en UI, Total Horas Retraso baja a 00:00 pero Extras sigue en 03:00
+    model.actualizar_justificacion_celda(
+        0, 2, EstadoAuditoria.JUSTIFICADO, "Tráfico avalado por gerencia"
+    )
+    assert (
+        model.data(model.index(0, col_retraso), Qt.ItemDataRole.DisplayRole) == "00:00"
+    )
+    assert (
+        model.data(model.index(0, col_extras), Qt.ItemDataRole.DisplayRole) == "03:00"
+    )
+
+    # Al revertir la justificación, Total Horas Retraso vuelve intacto a 00:15
+    model.limpiar_justificacion_celda(0, 2)
+    assert (
+        model.data(model.index(0, col_retraso), Qt.ItemDataRole.DisplayRole) == "00:15"
+    )
+    assert (
+        model.data(model.index(0, col_extras), Qt.ItemDataRole.DisplayRole) == "03:00"
+    )
+
+
+def test_dialogo_directorio_edicion_multiple_por_lotes(
+    app_qt: QApplication, db_memoria
+) -> None:
+    """Verifica que DialogoDirectorio permita modificar varios empleados y guardar todo al final en un lote."""
+    from PySide6.QtWidgets import QComboBox
+
+    from src.core.models import CondicionEmpleado
+    from src.db.repositorio_empleados import RepositorioEmpleados
+    from src.ui.dialogos.dialogo_directorio import DialogoDirectorio
+
+    repo = RepositorioEmpleados(db_memoria)
+    repo.obtener_o_crear(en_no=101, nombre_por_defecto="ANA GÓMEZ")
+    repo.obtener_o_crear(en_no=102, nombre_por_defecto="LUIS PÉREZ")
+    repo.obtener_o_crear(en_no=103, nombre_por_defecto="MARÍA LÓPEZ")
+
+    dialogo = DialogoDirectorio(conexion=db_memoria)
+    assert dialogo.tabla.rowCount() == 3
+    assert "Sin cambios pendientes" in dialogo.lbl_cambios_pendientes.text()
+
+    # 1. Modificar Empleado 101 desde el formulario (nombre + inactivo)
+    dialogo.tabla.selectRow(0)
+    dialogo.txt_nombre.setText("ANA GÓMEZ EDITADA")
+    dialogo._on_formulario_editado()
+    dialogo.combo_estado.setCurrentIndex(1)  # Inactivo
+
+    # 2. Cambiar a Empleado 102 y modificar condición y estado directo en la tabla (sin guardar aún)
+    cmb_cond_102 = dialogo.tabla.cellWidget(1, 2)
+    cmb_est_102 = dialogo.tabla.cellWidget(1, 3)
+    assert isinstance(cmb_cond_102, QComboBox)
+    assert isinstance(cmb_est_102, QComboBox)
+    cmb_cond_102.setCurrentIndex(1)  # Eventual
+    cmb_est_102.setCurrentIndex(1)  # Inactivo
+
+    # 3. Modificar Empleado 103 cambiando solo estado en tabla
+    cmb_est_103 = dialogo.tabla.cellWidget(2, 3)
+    assert isinstance(cmb_est_103, QComboBox)
+    cmb_est_103.setCurrentIndex(1)  # Inactivo
+
+    # Deben registrarse 3 cambios pendientes acumulados y ninguno en BD todavía
+    assert (
+        "3 empleado(s) con cambios sin guardar" in dialogo.lbl_cambios_pendientes.text()
+    )
+    assert dialogo.btn_descartar.isEnabled() is True
+    assert repo.obtener_por_enno(101).activo is True  # type: ignore[union-attr]
+    assert repo.obtener_por_enno(102).activo is True  # type: ignore[union-attr]
+    assert repo.obtener_por_enno(103).activo is True  # type: ignore[union-attr]
+
+    # Filtrar la tabla no pierde cambios pendientes
+    dialogo.txt_buscar.setText("LUIS")
+    assert dialogo.tabla.isRowHidden(0) is True
+    assert dialogo.tabla.isRowHidden(1) is False
+    assert (
+        "3 empleado(s) con cambios sin guardar" in dialogo.lbl_cambios_pendientes.text()
+    )
+    dialogo.txt_buscar.clear()
+
+    # Guardar los 3 empleados juntos en un solo clic
+    with patch("PySide6.QtWidgets.QMessageBox.information"):
+        guardado = dialogo._on_guardar()
+
+    assert guardado is True
+    assert "Sin cambios pendientes" in dialogo.lbl_cambios_pendientes.text()
+    assert dialogo.btn_descartar.isEnabled() is False
+
+    e1 = repo.obtener_por_enno(101)
+    e2 = repo.obtener_por_enno(102)
+    e3 = repo.obtener_por_enno(103)
+    assert (
+        e1 is not None
+        and e1.nombre_completo == "ANA GÓMEZ EDITADA"
+        and e1.activo is False
+    )
+    assert (
+        e2 is not None
+        and e2.condicion == CondicionEmpleado.EVENTUAL
+        and e2.activo is False
+    )
+    assert e3 is not None and e3.activo is False

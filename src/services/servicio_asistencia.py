@@ -46,10 +46,10 @@ def cargar_matriz_mensual(
     )
     justificaciones_mes = repo_justificaciones.listar_por_mes(anio, mes)
 
-    todos_empleados = repo_empleados.listar_todos()
-    empleados = [
-        e for e in todos_empleados if e.activo or (e.en_no in marcajes_por_emp_y_dia)
-    ]
+    # Mostrar estrictamente los empleados activos en nómina.
+    # Los empleados marcados como Inactivos permanecen ocultos incluso si AGL_001.TXT
+    # contiene marcajes suyos (los datos crudos se preservan inmutables en SQLite).
+    empleados = repo_empleados.listar_todos(solo_activos=True)
     if not empleados:
         dias_en_mes = calendar.monthrange(anio, mes)[1]
         return (dias_en_mes, [])
